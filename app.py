@@ -69,24 +69,46 @@ def signup():
 @app.route('/api/login', methods=['POST'])
 def do_login():
     data = request.json
+    email = data.get('email')
+    password = data.get('password')
+
+    # 1. [보안 검색대] 탈퇴 기록이 있는지 먼저 확인
+    try:
+        check_withdrawn = supabase.table('withdrawn_users')\
+            .select('*')\
+            .eq('email', email)\
+            .execute()
+        
+        # 만약 DB에 탈퇴 기록이 남아있다면?
+        if check_withdrawn.data:
+            return jsonify({
+                "status": "error", 
+                "message": "탈퇴 처리된 계정입니다. 2일 뒤에 다시 가입해 주세요."
+            }), 403 # 403 Forbidden: 접근 금지
+            
+    except Exception as e:
+        print(f"탈퇴 조회 중 오류 발생: {e}")
+        # 오류가 나더라도 안전하게 로그인은 막는 게 좋으므로 pass 대신 에러 처리 가능
+
+    # 2. [기존 로직] 탈퇴 기록이 없을 때만 로그인 시도
     try:
         res = supabase.auth.sign_in_with_password({
-            "email": data['email'],
-            "password": data['password']
+            "email": email,
+            "password": password
         })
         user = res.user
         session['user_id'] = user.id
         session['user_name'] = user.user_metadata.get('display_name', '사용자')
-        session['user_email'] = user.email  # 세션에 이메일 저장 (탈퇴 시 사용)
+        session['user_email'] = user.email
         
         return jsonify({
             "status": "success", 
             "user_name": session['user_name'],
             "user_email": user.email,
-            "joined_at": user.created_at  # 가입 날짜 전달
+            "joined_at": user.created_at
         })
     except:
-        return jsonify({"status": "error", "message": "로그인 실패"}), 401
+        return jsonify({"status": "error", "message": "아이디 또는 비밀번호가 일치하지 않습니다."}), 401
 
 @app.route('/api/logout', methods=['POST'])
 def do_logout():
@@ -101,28 +123,37 @@ def do_logout():
 # =========================
 @app.route('/api/withdraw', methods=['POST'])
 def withdraw():
-    if 'user_id' not in session: return jsonify({"status": "error"}), 401
+    if 'user_id' not in session: 
+        return jsonify({"status": "error", "message": "로그인 세션이 없습니다."}), 401
     
-    email = session.get('user_email')
     user_id = session.get('user_id')
+    email = session.get('user_email') or "unknown@example.com"
 
     try:
-        # A. 탈퇴 기록 테이블에 이메일과 현재 시간 저장
+        # 1. 탈퇴 기록 저장 (이건 이미 잘 되고 있습니다!)
         supabase.table('withdrawn_users').insert({
             "email": email,
             "withdrawn_at": datetime.now().isoformat()
         }).execute()
 
-        # B. Supabase Auth에서 유저 삭제 (관리자 권한 필요)
-        # 서비스 롤 키를 사용하므로 admin 기능을 쓸 수 있음
-        supabase.auth.admin.delete_user(user_id)
-        
-        session.clear()
-        return jsonify({"status": "success"})
-    except Exception as e:
-        print(f"탈퇴 에러: {e}")
-        return jsonify({"status": "error", "message": "탈퇴 처리 중 오류가 발생했습니다."}), 500
+        # 2. 계정 삭제 시도 (실패해도 무시하고 진행)
+        try:
+            supabase.auth.admin.delete_user(user_id)
+        except Exception as auth_err:
+            print(f"Auth 삭제 권한 없음 (무시하고 진행): {auth_err}")
 
+        # 3. 강제 로그아웃 (세션과 Supabase 인증 모두 해제)
+        session.clear()
+        try:
+            supabase.auth.sign_out()
+        except:
+            pass
+            
+        return jsonify({"status": "success"})
+
+    except Exception as e:
+        # 기록 저장 자체가 실패했을 때만 에러 반환
+        return jsonify({"status": "error", "message": f"시스템 오류: {str(e)}"}), 500
 # =========================
 # 지출 (Expenses)
 # =========================

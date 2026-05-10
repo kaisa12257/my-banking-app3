@@ -147,7 +147,16 @@ async function confirmWithdrawal() {
 
     if (result.status === "success") {
         alert("회원 탈퇴가 완료되었습니다. 그동안 이용해주셔서 감사합니다.");
-        location.reload(); 
+        
+        // 1. 브라우저에 저장된 로그인 데이터(토큰 등)를 싹 지웁니다.
+        localStorage.clear();
+        sessionStorage.clear();
+        
+        // 2. 관리자님 정보를 담고 있던 전역 변수도 비웁니다.
+        window.userData = null;
+        
+        // 3. 메인 페이지로 이동하면서 새로고침하여 초기화 상태로 만듭니다.
+        window.location.href = "/"; 
     } else {
         alert(result.message);
     }
